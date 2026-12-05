@@ -63,6 +63,10 @@ pub enum SocksError {
     },
     #[error("gateway {0} sent an oversized response head")]
     GatewayOversized(SocketAddr),
+    #[error(
+        "invalid egress IP preference '{0}'; expected 4 or 6"
+    )]
+    BadEgressIpPreference(String),
 }
 use crate::netstack::{StackHandle, TcpSender, UdpSender};
 use crate::routing::{Action, Host, RuleSet};
@@ -603,23 +607,48 @@ async fn resolve(stack: &StackHandle, target: Target) -> Result<IpAddr> {
 pub(crate) async fn dns_resolve(stack: &StackHandle, name: &str) -> Result<IpAddr> {
     let udp = stack.open_udp().await?;
     let (sender, mut from_stack) = udp.into_split();
-    let outcome = resolve_preferring_v4(&sender, &mut from_stack, name).await;
+    let preference = egress_ip_preference()?;
+
+    let (preferred, fallback) = match preference {
+        EgressIpPreference::V4 => (QTYPE_A, QTYPE_AAAA),
+        EgressIpPreference::V6 => (QTYPE_AAAA, QTYPE_A),
+    };
+
+    let outcome = resolve_preferring(
+        &sender,
+        &mut from_stack,
+        name,
+        preferred,
+        fallback,
+    ).await;
     sender.close().await;
     outcome
 }
 
-async fn resolve_preferring_v4(
+async fn resolve_preferring(
     sender: &UdpSender,
     from_stack: &mut mpsc::Receiver<(SocketAddr, Vec<u8>)>,
     name: &str,
+    preferred: u16,
+    fallback: u16,
 ) -> Result<IpAddr> {
-    match dns_exchange(sender, from_stack, name, QTYPE_A).await? {
+    match dns_exchange(sender, from_stack, name, preferred).await? {
         DnsAnswer::Found(ip) => Ok(ip),
-        DnsAnswer::NoSuchName => Err(AetherError::from(SocksError::NoSuchName(name.to_string()))),
-        DnsAnswer::NoRecord => match dns_exchange(sender, from_stack, name, QTYPE_AAAA).await? {
-            DnsAnswer::Found(ip) => Ok(ip),
-            _ => Err(AetherError::from(SocksError::NoRecord(name.to_string()))),
-        },
+
+        DnsAnswer::NoSuchName => {
+            Err(AetherError::from(
+                SocksError::NoSuchName(name.to_string())
+            ))
+        }
+
+        DnsAnswer::NoRecord => {
+            match dns_exchange(sender, from_stack, name, fallback).await? {
+                DnsAnswer::Found(ip) => Ok(ip),
+                _ => Err(AetherError::from(
+                    SocksError::NoRecord(name.to_string())
+                )),
+            }
+        }
     }
 }
 
@@ -3293,4 +3322,28 @@ mod sniff_route_tests {
         assert!(sniff_enabled());
         crate::settings::remove("AETHER_ROUTE_SNIFF");
     }
+}
+
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EgressIpPreference {
+    V4,
+    V6,
+}
+
+fn egress_ip_preference() -> Result<EgressIpPreference> {
+    match crate::settings::var("AETHER_EGRESS_IP_PREFERENCE")
+        .unwrap_or_else(|_| "4".to_string())
+        .trim()
+    {
+        "4" => Ok(EgressIpPreference::V4),
+        "6" => Ok(EgressIpPreference::V6),
+        value => Err(AetherError::from(
+            SocksError::BadEgressIpPreference(value.to_string())
+        )),
+    }
+}
+
+pub(crate) fn check_egress_ip_preference() -> Result<()> {
+    egress_ip_preference().map(|_| ())
 }
