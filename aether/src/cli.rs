@@ -80,6 +80,11 @@ Connection:
   -6                       scan/connect over IPv6 only
   --dual                   scan/connect over both IPv4 and IPv6
   --ip <v4|v6|both>        the same choice written out
+  --egress-ip-preference <4|6>
+                           prefer IPv4 or IPv6 for destination DNS
+                           resolution; falls back to the other family
+                           when the preferred family has no record
+                           (default 4)
   --peer <ip:port>         force a MASQUE/WireGuard peer, skip scanning
   --wg-peer <ip:port>      force a WireGuard peer (warp-in-warp outer), skip scanning
 
@@ -428,6 +433,7 @@ Environment variables:
   AETHER_STATS_SECS                --stats-secs
   AETHER_EXIT_LOC                  --exit-loc
   AETHER_EXIT_LOC_SECS             --exit-loc-secs
+  AETHER_EGRESS_IP_PREFERENCE      --egress-ip-preference: 4 or 6
   AETHER_TOR                       chain for --tor, reverse, or only
   AETHER_TOR_BRIDGES               --tor-bridge, several separated by ;
                                    auto for --tor-bridges, off for --no-tor-bridges
@@ -651,6 +657,10 @@ pub fn parse_args(args: Vec<String>) -> crate::error::Result<Parsed> {
             "-6" => set("AETHER_IP", "v6"),
             "--dual" => set("AETHER_IP", "both"),
             "--ip" => set("AETHER_IP", next_value!()),
+
+            "--egress-ip-preference" => {
+                set("AETHER_EGRESS_IP_PREFERENCE", next_value!())
+            }
 
             "--peer" => set("AETHER_PEER", next_value!()),
             "--wg-peer" => set("AETHER_WG_PEER", next_value!()),
