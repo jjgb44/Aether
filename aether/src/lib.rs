@@ -72,6 +72,7 @@ pub async fn run_with(args: Vec<String>) -> Result<()> {
     if cli::parse_args(args)? == cli::Parsed::Done {
         return Ok(());
     }
+    crate::socks::check_egress_ip_preference()?;
 
     let level = crate::settings::var("AETHER_LOG_LEVEL")
         .ok()
